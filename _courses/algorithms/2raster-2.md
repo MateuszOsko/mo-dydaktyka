@@ -83,6 +83,7 @@ print(np.sqrt(red[0:5, 0:5]))
 ```
 
 **2. Jak wykonywać operacje na wielu warstwach - na przykładzie algorytmu obliczającego NDVI**
+
 Analogicznie do operacji na 1 warstwie wykonywać możemy operacje na wielu. Prosty przykład na obliczenie NDVI na podstawie kanałów czerwieni (RED) i podczerwieni (NIR):
 
 ```python
