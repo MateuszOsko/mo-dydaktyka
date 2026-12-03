@@ -15,6 +15,11 @@ order: 3
             Zobrazowanie wielokanałowe (Sentinel-2) fragmentu Jeleniej Góry
         </a>
     </li>
+    <li>
+        <a href="{{ '/dane/raster/DEM_kotlina_klodzka.tif' | relative_url }}" download>
+            DEM obszaru Kotliny Kłodzkiej (z poprzedniego bloku)
+        </a>
+    </li>
 </ul>
 
 <small>*Źródło danych: https://www.quickmaptools.com/download-satellite-imagery + opracowanie własne*</small>
@@ -170,12 +175,207 @@ plt.show()
 
 **4. Jak tworzyć pochodne modeli wysokościowych?**
 
+Dla znanego nam już z poprzedniego bloku DEM obszaru Kotliny Kłodzkiej obliczymy 3 pochodne modele:
+* Nachylenie (slope)
+* Ekspozycja (aspect)
+* Zacienienie (hillshade)
+
+Przypomnienie prezentacji danych:
+
+```python
+from rasterio.enums import Resampling
+from rasterio.warp import calculate_default_transform, reproject
+
+path = "../dane/raster/"
+
+with rasterio.open(path+"DEM_kotlina_klodzka.tif") as src:
+
+    # Wczytanie + reprojekcja rastra na układ metryczny:
+
+    dem_src = src.read(1, masked=True)
+
+    transform, width, height = calculate_default_transform(
+        src.crs, "EPSG:2180",
+        src.width, src.height,
+        *src.bounds
+    )
+
+    dem = np.full((height, width), np.nan, dtype=np.float32)
+
+    reproject(
+        source=dem_src,
+        destination=dem,
+        src_transform=src.transform,
+        src_crs=src.crs,
+        dst_transform=transform,
+        dst_crs="EPSG:2180",
+        src_nodata=src.nodata,
+        dst_nodata=np.nan,
+        resampling=Resampling.bilinear
+    )
+
+    xres = transform.a # Szerokość komórki rastra - przyda się później
+    yres = abs(transform.e) # Wysokość komórki rastra - przyda się później
+
+plt.imshow(dem, cmap="terrain")
+plt.colorbar(label="Wysokość [m]")
+plt.title("DEM")
+plt.show()
+```
+
+Pochodne:
+
+```python
+# Gradient - potrzebny do dalszych obliczeń
+
+dz_dy, dz_dx = np.gradient(dem, yres, xres)
+
+# Nachylenie (slope)
+
+slope = np.degrees(np.arctan(np.hypot(dz_dx, dz_dy)))
+
+plt.imshow(slope, cmap="YlOrRd")
+plt.colorbar(label="Nachylenie [°]")
+plt.title("Slope")
+plt.show()
+
+# Ekspozycja (aspect)
+
+aspect = np.degrees(np.arctan2(-dz_dx, dz_dy)) % 360
+
+plt.imshow(aspect, cmap="twilight", vmin=0, vmax=360)
+plt.colorbar(label="Kierunek [°]")
+plt.title("Aspect")
+plt.show()
+
+# Zacienienie (hillshade)
+
+azimuth = np.radians(180)  # Światło z południa
+altitude = np.radians(45)  # Wysokość światła 45°
+
+slope_rad = np.radians(slope)
+aspect_rad = np.radians(aspect)
+
+hillshade = (
+    np.sin(altitude) * np.cos(slope_rad) +
+    np.cos(altitude) * np.sin(slope_rad) *
+    np.cos(azimuth - aspect_rad)
+)
+
+hillshade = np.clip(hillshade, 0, 1)
+
+plt.imshow(hillshade, cmap="gray")
+plt.colorbar(label="Oświetlenie")
+plt.title("Hillshade")
+plt.show()
+```
 
 **5. Jak wykorzystywać okna analityczne i operacje lokalne?**
 
+```python
+from scipy.ndimage import median_filter, gaussian_filter
+import matplotlib.pyplot as plt
+
+path = "../dane/raster/"
+with rasterio.open(path+"DEM_kotlina_klodzka.tif") as src:
+    height = src.height
+    width = src.width
+
+    dem = src.read(
+        1,
+        window=((height // 2, height), (width // 2, width)),
+        masked=True
+    )
+    # Co zmienia powyższy parametr 'window'?
+
+
+# Różne metody przeliczania po lokalnym oknie: median_filter , gaussian_filter:
+dem_median = median_filter(dem, size=30)
+dem_gaussian = gaussian_filter(dem, sigma=6)
+
+# Wizualizacja
+fig, axes = plt.subplots(1, 3, figsize=(18, 7))
+
+results = [
+    (dem, "Oryginalny DEM"),
+    (dem_median, "Median Filter 30x30"),
+    (dem_gaussian, "Gaussian Filter sigma=6")
+]
+
+for ax, (data, title) in zip(axes, results):
+    ax.imshow(data, cmap="terrain", vmin=dem.min(), vmax=dem.max())
+    ax.set_title(title)
+    ax.axis("off")
+
+plt.tight_layout()
+plt.show()
+```
+
+Na koniec zaiplementujemy własny algorytm wykorzystujący **zmienne** okno lokalne.
+Dla obszarów o dużym nachyleniu zastosujemy mniejsze okna lokalne, dla obszarów o małym nachyleniu - większe.
+Implementacja:
+
+```python
+# Obliczenie slope:
+dem_data = dem.filled(np.nan)
+dy, dx = np.gradient(dem_data, yres, xres) # Rozdzielczość z poprzednich wyliczeń (już w metrach)
+slope = np.degrees(
+    np.arctan(np.sqrt(dx**2 + dy**2))
+)
+
+# Kryteria okna w zależności od nachylenia:
+window_map = np.zeros(slope.shape, dtype=np.uint8)
+window_map[slope < 10] = 45 # Łagodny teren – duże okno
+window_map[(slope >= 10) & (slope < 25)] = 30 # Umiarkowane nachylenie – średnie okno
+window_map[slope >= 25] = 15 # Strome tereny – małe okno
+
+# Okna lokalne:
+dem_15 = median_filter(dem_data, size=15)
+dem_30 = median_filter(dem_data, size=30)
+dem_45 = median_filter(dem_data, size=45)
+
+# Wybór odpowiedniego okna:
+dem_smoothed = dem_15.copy()
+dem_smoothed[window_map == 30] = dem_30[window_map == 30]
+dem_smoothed[window_map == 45] = dem_45[window_map == 45]
+
+# Przywrócenie maski NoData
+dem_smoothed = np.ma.array(
+    dem_smoothed,
+    mask=np.ma.getmaskarray(dem)
+)
+
+# Wizualizacja:
+fig, axes = plt.subplots(1, 2, figsize=(16, 7))
+
+vmin = dem.min()
+vmax = dem.max()
+
+axes[0].imshow(dem, cmap="terrain", vmin=vmin, vmax=vmax)
+axes[0].set_title("Oryginalny DEM")
+
+axes[1].imshow(dem_smoothed, cmap="terrain", vmin=vmin, vmax=vmax)
+axes[1].set_title("DEM po wygładzeniu – zmienne okno")
+
+for ax in axes:
+    ax.axis("off")
+
+plt.tight_layout()
+plt.show()
+
+# Jak możemy zinterpretowac wyniki tego wygładzania?
+```
 
 **6. Problemy do samodzielnego rozwiązania:**
 
+<ol type="a">
+    <li>Dla pobranego przez siebie dowolnego rastra oblicz i wyświetl mapę wskaźnika NDVI</li>
+    <li>Dla DEM kotliny kłodzkiej stwórz klasyfikację z 4 klasami: tereny z nachyleniem 0-5°, 5-15°, 15-30°, powyżej 30° ; wyświetl zobrazowanie</li>
+    <li>Zmodyfikuj algorytm zmiennego okna lokalnego aby zamiast nachylenia brał pod uwagę wysokość terenu (progi wedle swojego uznania)</li>
+</ol>
 
 **7. Rozbudowa RasterTools::**
 
+W ramach rozbudowy raster tools dodajmy 2 nowe funkcje:
+* Klasyfikacja rastra RGB (3 klasy, decyduje którego koloru jest najwięcej)
+* Wygładzanie rastra (z parametrem okna lokalnego, użycie dem_median)
