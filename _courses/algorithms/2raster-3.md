@@ -28,7 +28,86 @@ https://mapy.geoportal.gov.pl + opracowanie własne*</small>
 
 **1. Jak łączyć różne rastry ze sobą w jeden obraz?**
 
+W folderze NMT_geoportal mamy łącznie 6 sąsiadujących ze sobą arkuszy. Poniżej połączymy je w 1 zobrazowanie oraz finalnie w 1 plik.
 
+```python
+
+import rasterio
+from rasterio.merge import merge
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap
+import os
+
+path_to_files = "../dane/NMT_geoportal/"
+
+# Wczytanie rastrów:
+raster_files = [
+    os.path.join(path_to_files, file)
+    for file in os.listdir(path_to_files)
+    if file.endswith(".asc")
+]
+
+rasters = []
+
+for file in raster_files:
+    src = rasterio.open(file, masked=True)
+    rasters.append(src)
+
+    print(file, src.shape)
+
+# Połączenie rastrów:
+mosaic, transform = merge(rasters)
+
+print(mosaic.shape)
+
+profile = rasters[0].profile.copy()
+
+profile.update(
+    driver="GTiff",
+    height=mosaic.shape[1],
+    width=mosaic.shape[2],
+    transform=transform,
+    crs="EPSG:2180",
+    nodata=-9999
+)
+
+# Wyświetlenie rastra:
+plt.imshow(np.ma.masked_equal(mosaic[0], -9999), cmap="terrain")
+plt.colorbar(label="Wysokość [m n.p.m.]")
+plt.title("Połączony NMT")
+plt.axis("off")
+plt.show()
+
+# Wyświetlania rastra - alternatywna kolorsytyka:
+colors = [
+    "#006837",  # ciemna zieleń
+    "#31a354",
+    "#78c679",
+    "#addd8e",
+    "#d9e09a",
+    "#c0c04b" # jasny żółty
+]
+dem_cmap = LinearSegmentedColormap.from_list(
+    "dem_green_yellow",
+    colors
+)
+
+plt.imshow(np.ma.masked_equal(mosaic[0], -9999), cmap=dem_cmap)
+plt.colorbar(label="Wysokość [m n.p.m.]")
+plt.title("Połączony NMT (2)")
+plt.axis("off")
+plt.show()
+# Jaka kolorystyka wydaje się lepsza? Do jakiego zastosowania?
+
+# Zapis do pliku:
+with rasterio.open(
+    "NMT_merged.tif",
+    "w",
+    **profile
+) as dst:
+    dst.write(mosaic)
+```
 
 **2. Jak próbkować wartości rastra po punktach?**
 
