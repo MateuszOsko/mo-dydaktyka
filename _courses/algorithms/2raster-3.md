@@ -226,7 +226,117 @@ generate_elevation_profile(path_to_files+"/extra/profil.geojson", "NMT_merged.ti
 
 **4. Jak przycinać raster do wektora?**
 
+Jako warstwę poligonową wykorzystamy warstwę gmin z PRG.
 
+```python
+gminy = gpd.read_file(path_to_files + "/extra/gminy.shp")
+
+
+fig, ax = plt.subplots(figsize=(10, 8))
+gminy.plot(
+    ax=ax,
+    facecolor="none",
+    edgecolor="black"
+)
+ax.set_title("Granice gmin")
+plt.show()
+```
+
+Nim przytniemy raster gminami, zróbmy najpierw czynność odwrotną - przytnijmy cały plik do zasięgu rastra i zobaczmy jak wyglądają w jego obrębie poligony.
+
+```python
+with rasterio.open("NMT_merged.tif") as src:
+    dem = src.read(1, masked=True)
+    raster_bounds = src.bounds
+
+    # Przycięcie gmin do zasięgu rastra:
+    gminy = gminy.to_crs(src.crs)
+    gminy_clip = gpd.clip(gminy, raster_bounds)
+
+    gminy_clip["powierzchnia"] = ( gminy_clip.geometry.area / 1000000 ).round(2) #m2 na km2
+    gminy_clip = gminy_clip.sort_values(by="powierzchnia", ascending=False)
+    print(gminy_clip[["JPT_NAZWA_", "powierzchnia"]])
+
+    # Wyświetlenie:
+    fig, ax = plt.subplots(figsize=(10, 8))
+
+    ax.imshow(
+        dem,
+        cmap=dem_cmap,
+        extent=[
+            src.bounds.left,
+            src.bounds.right,
+            src.bounds.bottom,
+            src.bounds.top
+        ]
+    )
+
+    # Nałożenie przyciętych gmin:
+    gminy_clip.boundary.plot(
+        ax=ax,
+        color="black",
+        linewidth=1
+    )
+
+    ax.set_title("Gminy w zasięgu NMT")
+    plt.show()
+```
+
+Teraz możemy już finalnie poprzycinać raster według zasięgów poligonów gmin:
+
+```python
+import os
+from rasterio.mask import mask
+
+output_folder = "output/"
+os.makedirs(output_folder, exist_ok=True) # Co oznacza parametr exist_ok ?
+
+with rasterio.open("NMT_merged.tif") as src:
+
+    # Minimum i maksimum dla całego rastra - przydatne potem do jednolitego wyświetlania:
+    full_dem = src.read(1, masked=True)
+    vmin = full_dem.min()
+    vmax = full_dem.max()
+
+    for name, geometry in zip(gminy_clip["JPT_NAZWA_"], gminy_clip.geometry):
+
+        out_image, out_transform = mask(src, [geometry], crop=True)
+
+        # Aktualizacja metadanych:
+        out_meta = src.meta.copy()
+        out_meta.update({
+            "height": out_image.shape[1],
+            "width": out_image.shape[2],
+            "transform": out_transform
+        })
+
+        # Zapis:
+        output_path = output_folder + f"{name}.tif"
+
+        with rasterio.open(output_path, "w", **out_meta) as dst:
+            dst.write(out_image)
+
+        # Wyświetlenie:
+        dem = np.ma.masked_equal(out_image[0], src.nodata)
+
+        west, south, east, north = rasterio.transform.array_bounds(
+            out_image.shape[1],
+            out_image.shape[2],
+            out_transform
+        )
+
+        plt.figure(figsize=(8, 6))
+        plt.imshow(
+            dem,
+            cmap=dem_cmap,
+            extent=[west, east, south, north],
+            vmin=vmin,
+            vmax=vmax
+        )
+        plt.title(f"NMT - {name}")
+        plt.colorbar(label="Wysokość [m n.p.m.]")
+        plt.show()
+```
 
 **5. Jak liczyć statystyki rastra dla obszarów poligonów?**
 
