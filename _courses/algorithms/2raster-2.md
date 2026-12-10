@@ -374,7 +374,7 @@ plt.show()
     <li>Zmodyfikuj algorytm zmiennego okna lokalnego aby zamiast nachylenia brał pod uwagę wysokość terenu (progi wedle swojego uznania)</li>
 </ol>
 
-**7. Rozbudowa RasterTools::**
+**7. Rozbudowa RasterTools:**
 
 W ramach rozbudowy raster tools dodajmy 2 nowe funkcje:
 * Klasyfikacja rastra RGB (3 klasy, decyduje którego koloru jest najwięcej)
