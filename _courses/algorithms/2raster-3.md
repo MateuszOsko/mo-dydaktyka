@@ -51,7 +51,7 @@ raster_files = [
 rasters = []
 
 for file in raster_files:
-    src = rasterio.open(file, masked=True)
+    src = rasterio.open(file)
     rasters.append(src)
 
     print(file, src.shape)
@@ -340,16 +340,176 @@ with rasterio.open("NMT_merged.tif") as src:
 
 **5. Jak liczyć statystyki rastra dla obszarów poligonów?**
 
+Korzystając z już poznanych metod łatwo możemy wyliczyć statystyki rastra per gmina:
 
+```python
+import numpy as np
+import pandas as pd
+from rasterio.mask import mask
+
+results = []
+
+with rasterio.open("NMT_merged.tif") as src:
+    for name, geometry in zip(
+        gminy_clip["JPT_NAZWA_"],
+        gminy_clip.geometry
+    ):
+        out_image, out_transform = mask(
+            src,
+            [geometry],
+            crop=True
+        )
+
+        values = out_image[0]
+        values = values[values != src.nodata]
+
+        results.append({
+            "gmina": name,
+            "min": np.min(values),
+            "max": np.max(values),
+            "mean": np.mean(values),
+            "median": np.median(values),
+            "std": np.std(values),
+            "count": len(values)
+        })
+
+stats_df = pd.DataFrame(results)
+print(stats_df)
+```
 
 **6 Jak dokonać wektoryzacji rastra oraz rasteryzacji wektora?**
 
+Zacznijmy od wektoryzacji rastra:
 
+```python
+from rasterio.features import shapes
+from shapely.geometry import shape
+
+with rasterio.open("NMT_merged.tif") as src:
+    dem = src.read(1, masked=True)
+
+    # Przygotowanie klas:
+    valid = ~dem.mask # Co oznacza tu ~ ?
+    print(valid)
+
+    classes = np.zeros(dem.shape, dtype=np.uint8)
+
+    classes[valid] = np.digitize(
+        dem.data[valid],
+        bins=[150, 160, 170]
+    ) + 1
+
+    # Wektoryzacja rastra:
+    polygons = []
+
+    for geometry, value in shapes(
+        classes,
+        mask=valid,
+        transform=src.transform
+    ):
+        polygon = {
+            "geometry": shape(geometry),
+            "klasa": int(value)
+        }
+
+        polygons.append(polygon)
+
+    gdf = gpd.GeoDataFrame(
+        polygons,
+        crs=src.crs
+    )
+
+# Wyświetlenie wyników:
+print(gdf[["klasa", "geometry"]])
+
+fig, ax = plt.subplots(figsize=(10, 8))
+
+gdf.plot(
+    ax=ax,
+    column="klasa",
+    cmap=dem_cmap
+)
+plt.show()
+
+# Zapis do pliku:
+gdf.to_file("NMT_wektoryzacja.gpkg", driver="GPKG")
+```
+
+Rasteryzacja wektora:
+
+```python
+from rasterio.features import rasterize
+from rasterio.transform import from_origin
+
+with rasterio.open("NMT_merged.tif") as src:
+    cell_size = 30
+
+    # Przygotowania:
+    width = int(np.ceil((src.bounds.right - src.bounds.left) / cell_size))
+    height = int(np.ceil((src.bounds.top - src.bounds.bottom) / cell_size))
+
+    transform = from_origin(
+        src.bounds.left,
+        src.bounds.top,
+        cell_size,
+        cell_size
+    )
+
+    gminy_raster = gminy_clip.to_crs(src.crs)
+    geometries = [
+        (geometry, i + 1)
+        for i, geometry in enumerate(gminy_raster.geometry)
+    ]
+
+    # Rasteryzacja wektora:
+    raster = rasterize(
+        geometries,
+        out_shape=(height, width),
+        transform=transform,
+        fill=0,
+        dtype="int32"
+    )
+
+    # Wyświetlenie wyników:
+    plt.figure(figsize=(10, 8))
+    plt.imshow(
+        raster,
+        extent=[
+            src.bounds.left, src.bounds.right,
+            src.bounds.bottom, src.bounds.top
+        ],
+        cmap="tab20"
+    )
+    plt.show()
+
+
+#Zapis do pliku:
+out_meta = {
+    "driver": "GTiff",
+    "height": height,
+    "width": width,
+    "count": 1,
+    "dtype": "int32",
+    "crs": src.crs,
+    "transform": transform,
+    "nodata": 0
+}
+with rasterio.open("gminy_rasterized.tif", "w", **out_meta) as src:
+    src.write(raster, 1)
+```
 
 **7. Problemy do samodzielnego rozwiązania:**
 
+Korzystając z geoportalu pobierz 4 sąsiadujące ze sobą (w dowolnej konfiguracji) kawałki NMT. Poniższe zadania wykonaj dla tych kawałków:
+
+<ol type="a">
+    <li>Połącz pobrane kawałki w 1 plik rastrowy oraz wyświetl go.</li>
+    <li>Stwórz i wyświetl 2 profile wysokościowe - jeden idący idealnie po środku rastra w pionie i jeden w poziomie (linie profilu stwórz programistycznie dzieląc szerokośc i wysokość rastra na pół, nie klikaj ich w qgisie). Pamiętaj o świadomym wyborze interwałów próbek w profilu.</li>
+    <li>Korzystając z warstwy z gminami policz dla każdego przedziału 10m występującego w danych (np. 140-150, 150-160, 160-170 itd) w której gminie jest najwięcej komórek w ramach danego przedziału</li>
+</ol>
 
 
 **8. Rozbudowa RasterTools:**
 
-
+Do RasterTools dodaj narzędzie:
+* Generator profilu - dla pobranej warstwy rastrowej wskaż warstwę liniową a następnie wygeneruj dla niej linię. Algorytm niech będzie gotowy na sytuację w której raster oraz profil są w innym układzie współrzędnych.
