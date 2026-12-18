@@ -207,7 +207,7 @@ print(continents_selected.geometry.is_valid)
 
 # Następnie możemy przejść już do połączenia:
 continents_geometry = continents_selected.geometry.union_all()
-print(type(continents_geometry)) # Jakiego typu będzie ta zmienna?
+print(type(continents_geometry))
 
 union_continents = gpd.GeoSeries(
     [continents_geometry],
