@@ -52,8 +52,7 @@ print(europe)
 # Przykład dla jednego jeziora - porównanie 1 geometrii do 1 geometrii:
 print(lakes.iloc[0]["nazwa"])
 
-is_first_lake_in_europe = europe.geometry.contains(lakes.geometry.iloc[0], align=False)
-# Za co odpowiada argument align ?
+is_first_lake_in_europe = europe.geometry.contains(lakes.geometry.iloc[0])
 print(is_first_lake_in_europe)
 
 
